@@ -12,9 +12,20 @@ and speaks the lock's own Bluetooth protocol (worked out from the Qubo Android a
 [docs/PROTOCOL.md](docs/PROTOCOL.md)). Home Assistant talks to the ESP32 over Wi-Fi like any
 other ESPHome device, so the lock shows up as a normal lock entity plus a battery sensor.
 
-This has been built and tested against a **Qubo Smart Door Lock Essential (HLM02)**. The same
-protocol is used by the HLM03/04/05/07/08/09/10 "Deftun" models (see the protocol doc), so they
-should work too, but are untested.
+## Tested locks
+
+| Model | Name | Status |
+|-------|------|--------|
+| **HLM02** | Smart Door Lock Essential | **Tested, working** |
+| HLM03 / 04 / 05 / 07 / 08 / 09 / 10 | Select / Elite / Prima / NXTGEN / Alpha / Select Gold / Essential Gold | Untested - same Bluetooth protocol, should work |
+
+Only the **HLM02** has been tried on real hardware. The other models use the same "Deftun"
+protocol in the Qubo app (see [docs/PROTOCOL.md](docs/PROTOCOL.md)), so they are expected to
+work, but nobody has confirmed them yet. If you test one, please open an issue to say whether it
+worked - I will update this table.
+
+The Wi-Fi locks (HLW01, HLM01) and the camera doorbells use a different protocol and are **not**
+supported.
 
 > **Heads up on security.** This works because the lock gives its nonce and an encrypted reply
 > to any nearby Bluetooth device with no authentication, and its key is only 8 digits. That is a

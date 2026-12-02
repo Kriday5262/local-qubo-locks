@@ -5,18 +5,20 @@ that pair over Bluetooth, reverse-engineered from the Qubo Android app (`com.her
 covers the "Essential / Elite / Select / Prima / Alpha" family, which the app calls the
 **Deftun** lock type and drives through its **INATAN** BLE SDK.
 
-Models that use this protocol (the app's `AppConstants`):
+Models that use this protocol (the app's `AppConstants`). Only **HLM02** has actually been
+tested; the rest share the same Deftun code path in the app and should work, but are unconfirmed.
+If you try one, please open an issue to report whether it worked.
 
-| Model | Name |
-|-------|------|
-| HLM02 | Smart Door Lock Essential |
-| HLM03 | Smart Door Lock Select |
-| HLM04 | Smart Door Lock Elite |
-| HLM05 | Smart Door Lock Prima |
-| HLM07 | Smart Door Lock NXTGEN Elite M7 |
-| HLM08 | Smart Door Lock Alpha Gold |
-| HLM09 | Smart Door Lock Select Gold |
-| HLM10 | Smart Door Lock Essential Gold |
+| Model | Name | Status |
+|-------|------|--------|
+| HLM02 | Smart Door Lock Essential | Tested, working |
+| HLM03 | Smart Door Lock Select | Untested (same protocol) |
+| HLM04 | Smart Door Lock Elite | Untested (same protocol) |
+| HLM05 | Smart Door Lock Prima | Untested (same protocol) |
+| HLM07 | Smart Door Lock NXTGEN Elite M7 | Untested (same protocol) |
+| HLM08 | Smart Door Lock Alpha Gold | Untested (same protocol) |
+| HLM09 | Smart Door Lock Select Gold | Untested (same protocol) |
+| HLM10 | Smart Door Lock Essential Gold | Untested (same protocol) |
 
 The Wi-Fi locks (HLW01, HLM01) and the camera doorbells use a different protocol and are **not**
 covered here.
