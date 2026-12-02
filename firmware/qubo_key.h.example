@@ -1,0 +1,10 @@
+// Copy this file to qubo_key.h.
+//
+// "FFFFFFFF" means "no key recovered yet" - the firmware will connect to the lock, read its
+// battery level, and run the read-only Probe button, but will refuse to send unlock or any
+// other encrypted (F1) command until you put the real 8-digit key here.
+//
+// See README step 3 ("Recover the lock's key") for how to get this number using
+// tools/crack_key.py. It never leaves your network and is never sent to Qubo.
+#pragma once
+#define QUBO_KEY "FFFFFFFF"

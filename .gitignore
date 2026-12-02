@@ -1,0 +1,13 @@
+# never commit real secrets or the recovered key
+firmware/secrets.yaml
+firmware/qubo_key.h
+firmware/qubo_users.h
+
+# ESPHome build output
+firmware/.esphome/
+*.bin
+
+# build artifacts / local tooling
+__pycache__/
+*.pyc
+venv/

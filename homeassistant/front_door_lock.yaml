@@ -1,0 +1,273 @@
+# Optional Home Assistant package for the Qubo lock bridge: shows WHO opened the door
+# (name + profile picture), notifies you on every opening, and raises a security alert when
+# the lock locks itself after too many wrong attempts.
+#
+# Setup:
+#   1. Drop this file in /config/packages/ and make sure configuration.yaml has:
+#          homeassistant:
+#            packages: !include_dir_named packages
+#   2. Replace every  notify.mobile_app_YOUR_PHONE  below with your phone's notify service
+#      (Developer Tools > Actions > search "notify").
+#   3. Create a Person per household member (Settings > People) and give each a photo.
+#   4. Restart Home Assistant.
+# The lock itself (lock.qubo_lock_bridge_front_door) and its battery come from the ESPHome
+# device and need none of this; this package is only the "who opened it" layer on top.
+
+# Qubo front door (ESP32 bridge "qubo-lock-bridge"): who opened the door, with their profile picture.
+# Lock slots are linked to HA people in input_text.front_door_lock_owners as JSON,
+# key = method letter + slot (F = fingerprint, P = PIN, C = card), value = person id. e.g. {"F7":"alice"}
+# Link a slot with script.front_door_assign_lock_slot, or tap a name on the "Who is this?" notification.
+
+input_text:
+  front_door_lock_owners:
+    name: Front door lock owners
+    icon: mdi:fingerprint
+    max: 255
+  front_door_last_app_user:
+    name: Front door last unlocked from HA by
+    icon: mdi:account-lock-open
+    max: 50
+
+template:
+  - trigger:
+      - trigger: event
+        event_type: esphome.qubo_lock_event
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.method not in ['Lockdown', 'Alarm'] }}"
+    sensor:
+      - name: Front door opened by
+        unique_id: front_door_opened_by
+        icon: mdi:door-open
+        state: >
+          {%- set owners = states('input_text.front_door_lock_owners') | from_json(default={}) -%}
+          {%- set d = trigger.event.data -%}
+          {%- set pid = owners.get(d.method[0] ~ d.slot) if d.method in ['Fingerprint', 'PIN', 'Card'] else none -%}
+          {%- set pid = pid or (states.person | selectattr('name', 'eq', d.user) | map(attribute='object_id') | first | default(none)) -%}
+          {%- if pid and states('person.' ~ pid) not in ['unknown', 'unavailable'] -%}
+            {{ state_attr('person.' ~ pid, 'friendly_name') }}
+          {%- else -%}
+            {{ d.user }}
+          {%- endif -%}
+        picture: >
+          {%- set owners = states('input_text.front_door_lock_owners') | from_json(default={}) -%}
+          {%- set d = trigger.event.data -%}
+          {%- set pid = owners.get(d.method[0] ~ d.slot) if d.method in ['Fingerprint', 'PIN', 'Card'] else none -%}
+          {%- set pid = pid or (states.person | selectattr('name', 'eq', d.user) | map(attribute='object_id') | first | default(none)) -%}
+          {{ state_attr('person.' ~ pid, 'entity_picture') if pid else '' }}
+        attributes:
+          person: >
+            {%- set owners = states('input_text.front_door_lock_owners') | from_json(default={}) -%}
+            {%- set d = trigger.event.data -%}
+            {%- set pid = owners.get(d.method[0] ~ d.slot) if d.method in ['Fingerprint', 'PIN', 'Card'] else none -%}
+            {%- set pid = pid or (states.person | selectattr('name', 'eq', d.user) | map(attribute='object_id') | first | default(none)) -%}
+            {{ 'person.' ~ pid if pid else none }}
+          method: "{{ trigger.event.data.method }}"
+          slot: "{{ trigger.event.data.slot }}"
+          opened_at: "{{ trigger.event.data.time }}"
+
+script:
+  front_door_assign_lock_slot:
+    alias: Assign lock fingerprint / PIN / card
+    icon: mdi:fingerprint
+    description: Link a lock slot to a person so "Front door opened by" shows their name and picture.
+    fields:
+      method:
+        name: Type
+        default: Fingerprint
+        required: true
+        selector:
+          select:
+            options: [Fingerprint, PIN, Card]
+      slot:
+        name: Slot number
+        required: true
+        selector:
+          number: { min: 1, max: 100, mode: box }
+      person:
+        name: Person (leave empty to unlink)
+        selector:
+          entity: { domain: person }
+    sequence:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.front_door_lock_owners
+        data:
+          value: >
+            {%- set owners = states('input_text.front_door_lock_owners') | from_json(default={}) -%}
+            {%- set k = method[0] ~ (slot | int) -%}
+            {%- set ns = namespace(parts=[]) -%}
+            {%- for kk, vv in owners.items() if kk != k -%}
+              {%- set ns.parts = ns.parts + ['"' ~ kk ~ '":"' ~ vv ~ '"'] -%}
+            {%- endfor -%}
+            {%- if person -%}
+              {%- set ns.parts = ns.parts + ['"' ~ k ~ '":"' ~ person.split('.')[1] ~ '"'] -%}
+            {%- endif -%}
+            {{ '{' ~ ns.parts | join(',') ~ '}' }}
+
+automation:
+  - id: front_door_ask_unknown_slot
+    alias: Front door - ask who an unknown fingerprint is
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: esphome.qubo_lock_event
+    conditions:
+      - condition: template
+        value_template: >
+          {%- set d = trigger.event.data -%}
+          {%- set owners = states('input_text.front_door_lock_owners') | from_json(default={}) -%}
+          {%- set age = (now().replace(tzinfo=None) - strptime(d.time, '%Y-%m-%d %H:%M:%S')).total_seconds() -%}
+          {%- set named = states.person | selectattr('name', 'eq', d.user) | list | count > 0 -%}
+          {{ d.method in ['Fingerprint', 'PIN', 'Card'] and (d.method[0] ~ d.slot) not in owners and not named and age < 600 }}
+    actions:
+      - action: notify.mobile_app_YOUR_PHONE
+        data:
+          title: Front door opened
+          message: "{{ trigger.event.data.method }} #{{ trigger.event.data.slot }} opened the door. Who is this? (long-press for names)"
+          data:
+            tag: "front-door-{{ trigger.event.data.method[0] }}{{ trigger.event.data.slot }}"
+            actions: >
+              {%- set k = trigger.event.data.method[0] ~ trigger.event.data.slot -%}
+              {%- set ns = namespace(a=[]) -%}
+              {%- for p in states.person | sort(attribute='name') -%}
+                {%- set ns.a = ns.a + [{'action': 'QUBO_ASSIGN|' ~ k ~ '|' ~ p.object_id, 'title': p.name}] -%}
+              {%- endfor -%}
+              {{ ns.a }}
+
+  - id: front_door_assign_from_notification
+    alias: Front door - link fingerprint from notification
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.event.data.action.startswith('QUBO_ASSIGN|') }}"
+    actions:
+      - variables:
+          parts: "{{ trigger.event.data.action.split('|') }}"
+          letter: "{{ parts[1][0] }}"
+      - action: script.front_door_assign_lock_slot
+        data:
+          method: "{{ {'F': 'Fingerprint', 'P': 'PIN', 'C': 'Card'}[letter] }}"
+          slot: "{{ parts[1][1:] | int }}"
+          person: "person.{{ parts[2] }}"
+
+  - id: front_door_notify_every_opening
+    alias: Front door - notify who opened it
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: sensor.front_door_opened_by
+        attribute: opened_at
+    conditions:
+      # only fresh openings (not history replayed after a restart)
+      - condition: template
+        value_template: >
+          {%- set t = state_attr('sensor.front_door_opened_by', 'opened_at') -%}
+          {{ t is string and (now().replace(tzinfo=None) - strptime(t, '%Y-%m-%d %H:%M:%S')).total_seconds() < 600 }}
+      # unknown fingerprints already get the "Who is this?" notification
+      - condition: template
+        value_template: >
+          {{ state_attr('sensor.front_door_opened_by', 'person') is not none
+             or state_attr('sensor.front_door_opened_by', 'method') not in ['Fingerprint', 'PIN', 'Card'] }}
+    actions:
+      - variables:
+          method: "{{ state_attr('sensor.front_door_opened_by', 'method') }}"
+          at: "{{ state_attr('sensor.front_door_opened_by', 'opened_at')[11:16] }}"
+          picture: "{{ state_attr('sensor.front_door_opened_by', 'entity_picture') or '' }}"
+          app_user: >
+            {%- set u = states('input_text.front_door_last_app_user') -%}
+            {%- set fresh = (now() - states.input_text.front_door_last_app_user.last_changed).total_seconds() < 120 -%}
+            {{ u if fresh and u not in ['', 'unknown', 'unavailable'] else '' }}
+          who: >
+            {%- if method == 'App' -%}{{ app_user }}{%- else -%}{{ states('sensor.front_door_opened_by') }}{%- endif -%}
+          message: "{{ who ~ ' opened the door' if who else 'Door unlocked from Home Assistant' }}"
+          detail: >
+            {%- if method == 'App' -%}opened by {{ who or 'someone' }} from Home Assistant
+            {%- else -%}opened by {{ who }} ({{ method if method == 'PIN' else method | lower }}{{ ' #' ~ state_attr('sensor.front_door_opened_by', 'slot') }})
+            {%- endif %} at {{ at }}
+      # the "how" goes to the Activity log only
+      - action: logbook.log
+        data:
+          name: Front door
+          message: "{{ detail }}"
+          entity_id: sensor.front_door_opened_by
+      - if:
+          - condition: template
+            value_template: "{{ picture | length > 0 }}"
+        then:
+          - action: notify.mobile_app_YOUR_PHONE
+            data:
+              title: Front door
+              message: "{{ message }}"
+              data:
+                tag: front-door-opened
+                group: front-door
+                image: "{{ picture }}"
+        else:
+          - action: notify.mobile_app_YOUR_PHONE
+            data:
+              title: Front door
+              message: "{{ message }}"
+              data:
+                tag: front-door-opened
+                group: front-door
+
+  # Remember which HA user pressed Unlock, so the notification can say who it was.
+  - id: front_door_remember_app_user
+    alias: Front door - remember who unlocked from HA
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: call_service
+        event_data:
+          domain: lock
+          service: unlock
+    conditions:
+      - condition: template
+        value_template: >
+          {{ 'lock.qubo_lock_bridge_front_door' in (trigger.event.data.service_data.entity_id | default('') | string) }}
+    actions:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.front_door_last_app_user
+        data:
+          value: >
+            {%- set uid = trigger.event.context.user_id -%}
+            {{ states.person | selectattr('attributes.user_id', 'eq', uid) | map(attribute='name') | first | default('Someone') if uid else 'An automation' }}
+
+  # Wrong attempts: the lock logs a "Lockdown" (type 12) record when it locks itself after too many
+  # failed tries, plus type 10/11 "Alarm" records. The lock does NOT log each individual wrong
+  # try, only the lockdown, so this fires when the lock locks itself (typically after ~5 wrong PINs).
+  - id: front_door_intruder_alert
+    alias: Front door - someone is trying to unlock
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: event
+        event_type: esphome.qubo_lock_event
+    conditions:
+      - condition: template
+        value_template: >
+          {%- set d = trigger.event.data -%}
+          {%- set age = (now().replace(tzinfo=None) - strptime(d.time, '%Y-%m-%d %H:%M:%S')).total_seconds() -%}
+          {{ d.method in ['Lockdown', 'Alarm'] and age < 600 }}
+    actions:
+      - action: notify.mobile_app_YOUR_PHONE
+        data:
+          title: "Front door security alert"
+          message: >
+            Someone is trying to unlock the front door!
+            {{- ' Too many wrong attempts, so the lock has locked itself.' if trigger.event.data.method == 'Lockdown' else ' The lock raised an alarm.' }}
+            ({{ trigger.event.data.time[11:16] }})
+          data:
+            tag: front-door-alarm
+            push:
+              interruption-level: critical
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+      - delay: "00:01:00"

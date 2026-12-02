@@ -1,0 +1,527 @@
+substitutions:
+  lock_mac: "AA:BB:CC:DD:EE:FF"  # replace with your lock's BLE MAC address - see README step 2
+
+esphome:
+  name: qubo-lock-bridge
+  friendly_name: Qubo Lock Bridge
+  includes:
+    - qubo_key.h
+    - qubo_users.h
+    - qubo.h
+  on_boot:
+    then:
+      - lambda: id(front_door).publish_state(lock::LOCK_STATE_LOCKED);
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      # remember the lock's GATT table so reconnects skip the ~1.5 s service discovery
+      CONFIG_BT_GATTC_CACHE_NVS_FLASH: y
+
+logger:
+  level: DEBUG
+  logs:
+    esp32_ble_tracker: INFO
+
+api:
+  encryption:
+    key: !secret api_key
+  actions:
+    # Diagnostic: send a raw frame (hex) to the lock; replies show in the log as "RX".
+    - action: send_raw
+      variables:
+        frame: string
+      then:
+        - lambda: |-
+            std::vector<uint8_t> v;
+            for (size_t i = 0; i + 1 < frame.size(); i += 2)
+              v.push_back((uint8_t) strtol(frame.substr(i, 2).c_str(), nullptr, 16));
+            qubo::send(id(lock_ble), v);
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+# No Wi-Fi is baked in: on first boot (or if Wi-Fi is lost) the ESP32 opens the
+# "Qubo-Lock-Setup" hotspot; join it and the captive portal lets you pick your network.
+wifi:
+  ap:
+    ssid: Qubo-Lock-Setup
+    password: !secret ap_password
+
+captive_portal:
+
+# Local control page at http://qubo-lock-bridge.local (login required: it can open the door).
+web_server:
+  version: 3
+  auth:
+    username: admin
+    password: !secret web_password
+
+interval:
+  # The lock drops an idle link after ~8 s, so ping it every 4 s; the ping is the event-count query.
+  - interval: 4s
+    then:
+      - script.execute: poll_events
+  - interval: 10min
+    then:
+      - script.execute: refresh_battery
+
+globals:
+  - id: unlock_result
+    type: int
+    initial_value: "0"
+  - id: unlock_tries
+    type: int
+    initial_value: "0"
+  - id: page_n
+    type: int
+    initial_value: "0"
+  - id: rec_idx
+    type: int
+    initial_value: "0"
+  - id: stuck_count
+    type: int
+    initial_value: "-1"
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+    interval: 100ms
+    window: 60ms
+  on_ble_advertise:
+    - mac_address: ${lock_mac}
+      then:
+        - lambda: |-
+            static uint32_t last = 0;
+            uint32_t now = millis();
+            std::string m;
+            for (auto &d : x.get_manufacturer_datas()) m += qubo::hex(d.data) + " ";
+            ESP_LOGD("qubo_adv", "adv rssi=%d dt=%ums mfr=%s", x.get_rssi(), (unsigned) (now - last), m.c_str());
+            last = now;
+
+ble_client:
+  - mac_address: ${lock_mac}
+    id: lock_ble
+    auto_connect: true # stay connected: unlock in well under a second, events within seconds
+    on_connect:
+      then:
+        - logger.log: "connected to lock"
+        - lambda: |-
+            qubo::rec_count() = -1;
+            qubo::capture_handle(id(lock_ble));
+        - delay: 3s
+        - script.execute: refresh_battery
+    on_disconnect:
+      then:
+        - logger.log: "disconnected from lock"
+
+sensor:
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: lock_ble
+    id: lock_rx
+    internal: true
+    service_uuid: "fee0"
+    characteristic_uuid: "fee1"
+    notify: true
+    update_interval: never
+    lambda: |-
+      qubo::on_notify(x);
+      return NAN;
+  - platform: template
+    id: lock_battery
+    name: Lock battery
+    device_class: battery
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: ble_client
+    type: rssi
+    ble_client_id: lock_ble
+    name: Lock signal
+    internal: true
+    update_interval: 60s
+
+text_sensor:
+  - platform: template
+    id: last_result
+    name: Lock last result
+    internal: true
+  - platform: template
+    id: last_opened_by
+    name: Last opened by
+    internal: true
+    icon: mdi:account-key
+  - platform: template
+    id: last_opened_how
+    name: Last opened with
+    internal: true
+    icon: mdi:fingerprint
+  - platform: template
+    id: last_opened_at
+    name: Last opened at
+    internal: true
+    icon: mdi:clock-outline
+
+button:
+  - platform: template
+    name: Probe lock (read-only)
+    internal: true
+    entity_category: diagnostic
+    on_press:
+      - script.execute: probe
+  - platform: template
+    name: Read lock history
+    internal: true
+    entity_category: diagnostic
+    on_press:
+      - script.execute: read_history
+  - platform: template
+    name: Sync lock time
+    internal: true
+    entity_category: config
+    on_press:
+      - script.execute: sync_clock
+
+lock:
+  - platform: template
+    id: front_door
+    name: Front door
+    optimistic: false
+    lock_action:
+      # The lock re-locks itself; there is no remote "lock" command.
+      - lambda: id(front_door).publish_state(lock::LOCK_STATE_LOCKED);
+    unlock_action:
+      - script.execute: do_unlock
+
+script:
+  # Always connected: just wait for the (auto) reconnect if the link is down right now.
+  - id: connect_lock
+    mode: single
+    then:
+      - wait_until:
+          condition:
+            lambda: return id(lock_ble)->connected();
+          timeout: 15s
+
+  - id: get_nonce
+    mode: single
+    then:
+      - lambda: |-
+          qubo::reset_rx();
+          qubo::st().has_nonce = false;
+      - repeat:
+          count: 8
+          then:
+            - if:
+                condition:
+                  lambda: return !qubo::st().has_nonce && id(lock_ble)->connected();
+                then:
+                  - lambda: qubo::send(id(lock_ble), qubo::plain(0x10));
+                  - wait_until:
+                      condition:
+                        lambda: return qubo::st().has_nonce;
+                      timeout: 400ms
+      - lambda: |-
+          if (qubo::st().has_nonce) id(lock_battery).publish_state(qubo::st().battery);
+
+  # Read-only: nonce + encrypted admin-password reply, 3 times. Used to recover the key.
+  - id: probe
+    mode: single
+    then:
+      - text_sensor.template.publish:
+          id: last_result
+          state: probing
+      - script.execute: connect_lock
+      - script.wait: connect_lock
+      - repeat:
+          count: 3
+          then:
+            - script.execute: get_nonce
+            - script.wait: get_nonce
+            - lambda: qubo::reset_rx();
+            - lambda: qubo::send(id(lock_ble), qubo::plain(0x27, {0xFF, 0xFF}));
+            - wait_until:
+                condition:
+                  lambda: return qubo::st().got;
+                timeout: 5s
+            - delay: 500ms
+      - text_sensor.template.publish:
+          id: last_result
+          state: probe done
+
+  # Encrypted but harmless: proves the key works (lock replies 00 only if it decrypts correctly).
+  - id: sync_clock
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: return !qubo::key_known() || !id(ha_time).now().is_valid();
+          then:
+            - text_sensor.template.publish:
+                id: last_result
+                state: "sync refused: key not set or clock not synced"
+          else:
+            - script.execute: connect_lock
+            - script.wait: connect_lock
+            - script.execute: get_nonce
+            - script.wait: get_nonce
+            - if:
+                condition:
+                  lambda: return qubo::st().has_nonce && id(lock_ble)->connected();
+                then:
+                  - lambda: qubo::reset_rx();
+                  - lambda: qubo::send(id(lock_ble), qubo::sync_time(id(ha_time).now()));
+                  - wait_until:
+                      condition:
+                        lambda: return qubo::st().got;
+                      timeout: 5s
+                  - lambda: |-
+                      id(last_result).publish_state(qubo::last_ok() ? std::string("time synced")
+                          : "time sync failed: " + qubo::hex(qubo::st().last));
+                else:
+                  - text_sensor.template.publish:
+                      id: last_result
+                      state: "no nonce from lock (weak signal?)"
+
+  # App flow (p008a6.c.C0): nonce -> F1 15 sync time -> F1 20 open lock.
+  # unlock_result: 0 = link dropped / no reply (safe to retry), 1 = unlocked, 2 = lock said no (don't retry).
+  - id: unlock_attempt
+    mode: single
+    then:
+      - globals.set: { id: unlock_result, value: "0" }
+      - wait_until:
+          condition:
+            lambda: return !id(poll_events).is_running() && !id(drain_page).is_running();
+          timeout: 3s
+      - script.execute: connect_lock
+      - script.wait: connect_lock
+      - if:
+          condition:
+            lambda: return id(lock_ble)->connected();
+          then:
+            - script.execute: get_nonce
+            - script.wait: get_nonce
+      - if:
+          condition:
+            lambda: return qubo::st().has_nonce && id(lock_ble)->connected();
+          then:
+            - lambda: qubo::reset_rx();
+            - lambda: qubo::send(id(lock_ble), qubo::sync_time(id(ha_time).now()));
+            - wait_until:
+                condition:
+                  lambda: return qubo::st().got;
+                timeout: 5s
+            - if:
+                condition:
+                  lambda: return qubo::st().got && !qubo::last_ok();
+                then:
+                  - globals.set: { id: unlock_result, value: "2" }
+                  - lambda: |-
+                      id(last_result).publish_state("time sync rejected: " + qubo::hex(qubo::st().last));
+            - if:
+                condition:
+                  lambda: return qubo::last_ok() && id(lock_ble)->connected();
+                then:
+                  - lambda: qubo::reset_rx();
+                  - lambda: qubo::send(id(lock_ble), qubo::unlock());
+                  - wait_until:
+                      condition:
+                        lambda: return qubo::st().got;
+                      timeout: 5s
+                  - lambda: |-
+                      if (!qubo::st().got) return;  // no reply: treat as link problem
+                      id(unlock_result) = qubo::last_ok() ? 1 : 2;
+                      if (!qubo::last_ok())
+                        id(last_result).publish_state("unlock rejected: " + qubo::hex(qubo::st().last));
+      - delay: 500ms
+
+  - id: do_unlock
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: return !qubo::key_known() || !id(ha_time).now().is_valid();
+          then:
+            - text_sensor.template.publish:
+                id: last_result
+                state: "unlock refused: key not set or clock not synced"
+            - lambda: id(front_door).publish_state(lock::LOCK_STATE_LOCKED);
+          else:
+            - text_sensor.template.publish:
+                id: last_result
+                state: unlocking
+            - lambda: id(front_door).publish_state(lock::LOCK_STATE_UNLOCKING);
+            - globals.set: { id: unlock_tries, value: "0" }
+            - globals.set: { id: unlock_result, value: "0" }
+            - while:
+                condition:
+                  lambda: return id(unlock_result) == 0 && id(unlock_tries) < 3;
+                then:
+                  - lambda: |-
+                      id(unlock_tries) += 1;
+                      ESP_LOGI("qubo", "unlock attempt %d", id(unlock_tries));
+                  - script.execute: unlock_attempt
+                  - script.wait: unlock_attempt
+            - lambda: |-
+                if (id(unlock_result) == 1) {
+                  id(front_door).publish_state(lock::LOCK_STATE_UNLOCKED);
+                  id(last_result).publish_state("unlocked");
+                } else {
+                  id(front_door).publish_state(lock::LOCK_STATE_LOCKED);
+                  if (id(unlock_result) == 0)
+                    id(last_result).publish_state("unlock failed: lock not reachable (3 tries)");
+                }
+            - delay: 5s
+            - lambda: id(front_door).publish_state(lock::LOCK_STATE_LOCKED);
+
+  # Read-only: count + first page of the lock's un-uploaded event queue (does not clear it).
+  - id: read_history
+    mode: single
+    then:
+      - lambda: |-
+          qubo::records().clear();
+          qubo::rec_count() = -1;
+      - script.execute: connect_lock
+      - script.wait: connect_lock
+      - script.execute: get_nonce
+      - script.wait: get_nonce
+      - lambda: qubo::reset_rx();
+      - lambda: qubo::send(id(lock_ble), qubo::req_record_count());
+      - wait_until:
+          condition:
+            lambda: return qubo::rec_count() >= 0;
+          timeout: 3s
+      - if:
+          condition:
+            lambda: return qubo::rec_count() > 0;
+          then:
+            - lambda: qubo::send(id(lock_ble), qubo::req_records(std::min(qubo::rec_count(), 12)));
+            - wait_until:
+                condition:
+                  lambda: return (int) qubo::records().size() >= std::min(qubo::rec_count(), 12);
+                timeout: 5s
+      - lambda: |-
+          id(last_result).publish_state("history: " + std::to_string(qubo::rec_count()) + " queued, read " +
+                                        std::to_string(qubo::records().size()));
+
+  # Keep-alive + event check: one plaintext round trip asking how many events are queued.
+  - id: poll_events
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(lock_ble)->connected() && !id(do_unlock).is_running() && !id(unlock_attempt).is_running() &&
+                     !id(read_history).is_running() && !id(sync_clock).is_running() && !id(probe).is_running() &&
+                     !id(refresh_battery).is_running() && !id(drain_page).is_running();
+          then:
+            - lambda: qubo::rec_count() = -1;
+            - lambda: qubo::send(id(lock_ble), qubo::req_record_count());
+            - wait_until:
+                condition:
+                  lambda: return qubo::rec_count() >= 0;
+                timeout: 3s
+            - if:
+                condition:
+                  lambda: return qubo::rec_count() > 0 && qubo::key_known() && qubo::rec_count() != id(stuck_count);
+                then:
+                  - script.execute: drain_page
+                  - script.wait: drain_page
+
+  # Read up to 12 queued events, send each to HA, then clear exactly those from the lock (what the app does).
+  - id: drain_page
+    mode: single
+    then:
+      - script.execute: get_nonce
+      - script.wait: get_nonce
+      - if:
+          condition:
+            lambda: return qubo::st().has_nonce && id(lock_ble)->connected();
+          then:
+            - lambda: |-
+                qubo::records().clear();
+                id(page_n) = std::min(qubo::rec_count(), 12);
+            - lambda: qubo::send(id(lock_ble), qubo::req_records(id(page_n)));
+            - wait_until:
+                condition:
+                  lambda: return (int) qubo::records().size() >= id(page_n);
+                timeout: 4s
+            - lambda: |-
+                if (qubo::records().empty()) {
+                  id(stuck_count) = qubo::rec_count();
+                  ESP_LOGW("qubo", "lock reports %d queued events but returned none; waiting for the count to change", id(stuck_count));
+                } else {
+                  id(stuck_count) = -1;
+                }
+            - if:
+                condition:
+                  lambda: return id(page_n) > 0 && (int) qubo::records().size() == id(page_n);
+                then:
+                  - globals.set: { id: rec_idx, value: "0" }
+                  - while:
+                      condition:
+                        lambda: return id(rec_idx) < (int) qubo::records().size();
+                      then:
+                        - homeassistant.event:
+                            event: esphome.qubo_lock_event
+                            data:
+                              user: !lambda return qubo::who(qubo::records()[id(rec_idx)]);
+                              method: !lambda return std::string(qubo::method_name(qubo::records()[id(rec_idx)].type));
+                              slot: !lambda return std::to_string(qubo::records()[id(rec_idx)].slot);
+                              time: !lambda return qubo::records()[id(rec_idx)].time;
+                              raw: !lambda return qubo::records()[id(rec_idx)].raw;
+                        - lambda: |-
+                            const auto &r = qubo::records()[id(rec_idx)];
+                            ESP_LOGI("qubo", "EVENT %s via %s at %s", qubo::who(r).c_str(), qubo::method_name(r.type), r.time.c_str());
+                            if (id(rec_idx) == (int) qubo::records().size() - 1) {
+                              id(last_opened_by).publish_state(qubo::who(r));
+                              id(last_opened_how).publish_state(qubo::method_name(r.type));
+                              id(last_opened_at).publish_state(r.time);
+                              // a fresh opening (not backlog): show the door as unlocked for a moment
+                              auto now = id(ha_time).now();
+                              if (now.is_valid()) {
+                                auto recent = ESPTime::from_epoch_local(now.timestamp - 120).strftime("%Y-%m-%d %H:%M:%S");
+                                // app/HA unlocks (type 05) already showed unlocked when they ran; don't flash again
+                                if (r.time >= recent && r.type != 0x12 && r.type != 0x05 && r.type != 0x10 && r.type != 0x11) id(front_door).publish_state(lock::LOCK_STATE_UNLOCKED);
+                              }
+                            }
+                            id(rec_idx) += 1;
+                        - delay: 50ms
+                  - lambda: qubo::reset_rx();
+                  - lambda: qubo::send(id(lock_ble), qubo::req_clear_records(id(page_n)));
+                  - wait_until:
+                      condition:
+                        lambda: return qubo::st().got;
+                      timeout: 3s
+                  - lambda: |-
+                      ESP_LOGI("qubo", "cleared %d events from lock: %s", id(page_n),
+                               qubo::last_ok() ? "ok" : qubo::hex(qubo::st().last).c_str());
+                  - if:
+                      condition:
+                        lambda: return id(front_door).state == lock::LOCK_STATE_UNLOCKED;
+                      then:
+                        - delay: 5s
+                        - lambda: id(front_door).publish_state(lock::LOCK_STATE_LOCKED);
+
+  # The nonce reply carries the battery level (byte 8), so asking for a nonce refreshes it.
+  - id: refresh_battery
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(lock_ble)->connected() && !id(do_unlock).is_running() && !id(unlock_attempt).is_running() &&
+                     !id(read_history).is_running() && !id(sync_clock).is_running() && !id(probe).is_running() &&
+                     !id(poll_events).is_running();
+          then:
+            - script.execute: get_nonce
+            - script.wait: get_nonce

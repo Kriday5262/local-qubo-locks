@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="330" viewBox="0 0 860 330" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+  <rect width="860" height="330" fill="#111418"/>
+  <text x="430" y="40" text-anchor="middle" font-size="22" font-weight="700" fill="#ffffff">Qubo lock in Home Assistant, over an ESP32</text>
+  <text x="430" y="66" text-anchor="middle" font-size="13" fill="#9aa0a6">no cloud, no Qubo app needed for day-to-day use</text>
+  <!-- Lock -->
+  <rect x="30" y="90" width="180" height="150" rx="14" fill="#1c2127" stroke="#03a9f4" stroke-width="2"/>
+  <text x="120" y="130" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">Qubo lock</text>
+  <text x="120" y="156" text-anchor="middle" font-size="13" fill="#03a9f4">HLM02 / Deftun</text>
+  <text x="120" y="188" text-anchor="middle" font-size="12" fill="#b4bac0">fingerprint, PIN,</text>
+  <text x="120" y="206" text-anchor="middle" font-size="12" fill="#b4bac0">card, key, app</text>
+  <text x="120" y="228" text-anchor="middle" font-size="12" fill="#b4bac0">AA batteries</text>
+  <!-- ESP32 -->
+  <rect x="340" y="90" width="180" height="150" rx="14" fill="#1c2127" stroke="#ffc107" stroke-width="2"/>
+  <text x="430" y="130" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">ESP32</text>
+  <text x="430" y="156" text-anchor="middle" font-size="13" fill="#ffc107">ESPHome bridge</text>
+  <text x="430" y="188" text-anchor="middle" font-size="12" fill="#b4bac0">does the AES,</text>
+  <text x="430" y="206" text-anchor="middle" font-size="12" fill="#b4bac0">unlock + history</text>
+  <text x="430" y="228" text-anchor="middle" font-size="12" fill="#b4bac0">USB powered</text>
+  <!-- Home Assistant -->
+  <rect x="650" y="90" width="180" height="150" rx="14" fill="#1c2127" stroke="#03a9f4" stroke-width="2"/>
+  <text x="740" y="128" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">Home</text>
+  <text x="740" y="150" text-anchor="middle" font-size="19" font-weight="700" fill="#ffffff">Assistant</text>
+  <text x="740" y="186" text-anchor="middle" font-size="12" fill="#b4bac0">lock + battery</text>
+  <text x="740" y="204" text-anchor="middle" font-size="12" fill="#b4bac0">who opened it,</text>
+  <text x="740" y="222" text-anchor="middle" font-size="12" fill="#b4bac0">notifications</text>
+  <!-- Arrows -->
+  <line x1="214" y1="165" x2="336" y2="165" stroke="#e8eaed" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <line x1="524" y1="165" x2="646" y2="165" stroke="#e8eaed" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="275" y="150" text-anchor="middle" font-size="13" font-weight="600" fill="#ffffff">Bluetooth</text>
+  <text x="275" y="200" text-anchor="middle" font-size="11" fill="#9aa0a6">about 1 m,</text>
+  <text x="275" y="216" text-anchor="middle" font-size="11" fill="#9aa0a6">placed inside</text>
+  <text x="585" y="150" text-anchor="middle" font-size="13" font-weight="600" fill="#ffffff">Wi-Fi</text>
+  <text x="585" y="200" text-anchor="middle" font-size="11" fill="#9aa0a6">ESPHome API</text>
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="10" refX="5" refY="5" orient="auto">
+      <path d="M0,1 L9,5 L0,9" fill="none" stroke="#e8eaed" stroke-width="2"/>
+    </marker>
+  </defs>
+</svg>

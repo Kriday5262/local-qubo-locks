@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="430" viewBox="0 0 720 430" font-family="-apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+  <rect width="720" height="430" fill="#111418"/>
+  <text x="360" y="34" text-anchor="middle" font-size="20" font-weight="700" fill="#ffffff">Unlock sequence</text>
+  <!-- lifelines -->
+  <text x="180" y="70" text-anchor="middle" font-size="15" font-weight="700" fill="#ffc107">ESP32 bridge</text>
+  <text x="540" y="70" text-anchor="middle" font-size="15" font-weight="700" fill="#03a9f4">Qubo lock</text>
+  <line x1="180" y1="82" x2="180" y2="400" stroke="#ffc107" stroke-width="2"/>
+  <line x1="540" y1="82" x2="540" y2="400" stroke="#03a9f4" stroke-width="2"/>
+  <!-- messages -->
+  <g font-size="13" fill="#e8eaed">
+    <line x1="180" y1="120" x2="534" y2="120" stroke="#e8eaed" stroke-width="1.6" marker-end="url(#b)"/>
+    <text x="360" y="112" text-anchor="middle">F0 10  ask for nonce</text>
+    <line x1="540" y1="162" x2="186" y2="162" stroke="#9aa0a6" stroke-width="1.6" marker-end="url(#g)"/>
+    <text x="360" y="154" text-anchor="middle" fill="#9aa0a6">nonce + battery %</text>
+    <line x1="180" y1="210" x2="534" y2="210" stroke="#e8eaed" stroke-width="1.6" marker-end="url(#b)"/>
+    <text x="360" y="202" text-anchor="middle">F1 15  sync time (AES)</text>
+    <line x1="540" y1="252" x2="186" y2="252" stroke="#9aa0a6" stroke-width="1.6" marker-end="url(#g)"/>
+    <text x="360" y="244" text-anchor="middle" fill="#9aa0a6">f0 00 f0 f0  ok</text>
+    <line x1="180" y1="300" x2="534" y2="300" stroke="#e8eaed" stroke-width="1.6" marker-end="url(#b)"/>
+    <text x="360" y="292" text-anchor="middle">F1 20  unlock (AES)</text>
+    <line x1="540" y1="342" x2="186" y2="342" stroke="#9aa0a6" stroke-width="1.6" marker-end="url(#g)"/>
+    <text x="360" y="334" text-anchor="middle" fill="#9aa0a6">f0 00 f0 f0  ok</text>
+  </g>
+  <rect x="466" y="356" width="158" height="34" rx="8" fill="#1c2127" stroke="#03a9f4"/>
+  <text x="545" y="378" text-anchor="middle" font-size="13" font-weight="700" fill="#03a9f4">bolt retracts</text>
+  <text x="360" y="416" text-anchor="middle" font-size="12" fill="#9aa0a6">key = 8-digit comm key + nonce + ~nonce, rebuilt every command</text>
+  <defs>
+    <marker id="b" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,1 L9,5 L0,9" fill="none" stroke="#e8eaed" stroke-width="2"/></marker>
+    <marker id="g" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,1 L9,5 L0,9" fill="none" stroke="#9aa0a6" stroke-width="2"/></marker>
+  </defs>
+</svg>

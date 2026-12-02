@@ -1,0 +1,34 @@
+// Copy this file to qubo_users.h and fill in the slot numbers for your household.
+// It maps a fingerprint/PIN/card slot number on the lock to a name, so Home Assistant's
+// "who opened the door" sensor shows a name instead of "Fingerprint #3".
+//
+// You don't need to know the slot numbers in advance: leave this file as-is (or empty, with
+// just `default: return nullptr;`) and the first time each finger/PIN/card opens the door,
+// it will show up as "Fingerprint #N" / "PIN #N" / "Card #N" in Home Assistant. Note the
+// number, then add a `case N: return "Name";` line here and re-flash.
+#pragma once
+#include <cstdint>
+namespace qubo_users {
+inline const char *name(uint8_t type, uint8_t slot) {
+  if (type == 0x03) {  // fingerprint
+    switch (slot) {
+      // case 1: return "Alice";
+      // case 2: return "Bob";
+      default: return nullptr;
+    }
+  }
+  if (type == 0x01 || type == 0x06) {  // PIN / offline PIN
+    switch (slot) {
+      // case 1: return "Alice";
+      default: return nullptr;
+    }
+  }
+  if (type == 0x02 || type == 0x04) {  // card
+    switch (slot) {
+      // case 1: return "Alice";
+      default: return nullptr;
+    }
+  }
+  return nullptr;
+}
+}  // namespace qubo_users
